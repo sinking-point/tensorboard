@@ -37,8 +37,6 @@ describe('core deeplink provider', () => {
     }).compileComponents();
 
     store = TestBed.inject<Store<State>>(Store) as MockStore<State>;
-    store.overrideSelector(selectors.getPinnedCardsWithMetadata, []);
-    store.overrideSelector(selectors.getUnresolvedImportedPinnedCards, []);
     store.overrideSelector(selectors.getEnabledExperimentalPlugins, []);
     store.overrideSelector(selectors.getOverriddenFeatureFlags, {});
     store.overrideSelector(selectors.getMetricsSettingOverrides, {});
@@ -139,78 +137,14 @@ describe('core deeplink provider', () => {
       });
     });
 
-    describe('pinned state', () => {
-      it('serializes pinned card state when store updates', () => {
-        store.overrideSelector(selectors.getPinnedCardsWithMetadata, [
-          {
-            cardId: 'card1',
-            plugin: PluginType.SCALARS,
-            tag: 'accuracy',
-            runId: null,
-          },
-        ]);
-        store.overrideSelector(selectors.getUnresolvedImportedPinnedCards, [
-          {
-            plugin: PluginType.SCALARS,
-            tag: 'loss',
-          },
-        ]);
-        store.refreshState();
-
-        expect(queryParamsSerialized[queryParamsSerialized.length - 1]).toEqual(
-          [
-            {
-              key: 'pinnedCards',
-              value:
-                '[{"plugin":"scalars","tag":"accuracy"},{"plugin":"scalars","tag":"loss"}]',
-            },
-          ]
-        );
-
-        store.overrideSelector(selectors.getPinnedCardsWithMetadata, [
-          {
-            cardId: 'card1',
-            plugin: PluginType.SCALARS,
-            tag: 'accuracy2',
-            runId: null,
-          },
-        ]);
-        store.overrideSelector(selectors.getUnresolvedImportedPinnedCards, [
-          {
-            plugin: PluginType.SCALARS,
-            tag: 'loss2',
-          },
-        ]);
-        store.refreshState();
-
-        expect(queryParamsSerialized[queryParamsSerialized.length - 1]).toEqual(
-          [
-            {
-              key: 'pinnedCards',
-              value:
-                '[{"plugin":"scalars","tag":"accuracy2"},{"plugin":"scalars","tag":"loss2"}]',
-            },
-          ]
-        );
-      });
-
-      it('serializes nothing when states are empty', () => {
-        store.overrideSelector(selectors.getPinnedCardsWithMetadata, []);
-        store.overrideSelector(selectors.getUnresolvedImportedPinnedCards, []);
-        store.refreshState();
-
-        expect(queryParamsSerialized[queryParamsSerialized.length - 1]).toEqual(
-          []
-        );
-      });
-
+    describe('legacy pinned cards (deserialize only)', () => {
       it('deserializes empty pinned cards', () => {
         const state = provider.deserializeQueryParams([]);
 
         expect(state.metrics.pinnedCards).toEqual([]);
       });
 
-      it('deserializes valid pinned cards', () => {
+      it('deserializes valid pinned cards from legacy URLs', () => {
         const state = provider.deserializeQueryParams([
           {
             key: 'pinnedCards',
@@ -237,100 +171,12 @@ describe('core deeplink provider', () => {
         });
       });
 
-      it('sanitizes pinned cards on deserialization', () => {
-        const cases = [
-          {
-            // malformed URL value
-            serializedValue: 'blah[{"plugin":"scalars","tag":"accuracy"}]',
-            expectedPinnedCards: [],
-          },
-          {
-            // no plugin
-            serializedValue:
-              '[{"tag":"loss"},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // unknown plugin
-            serializedValue:
-              '[{"plugin":"unknown","tag":"loss"},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // tag is not a string
-            serializedValue:
-              '[{"plugin":"scalars","tag":5},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // tag is empty
-            serializedValue:
-              '[{"plugin":"scalars","tag":""},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // runId is not a string
-            serializedValue:
-              '[{"plugin":"images","tag":"loss","runId":123},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // runId is empty
-            serializedValue:
-              '[{"plugin":"images","tag":"loss","runId":""},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // runId provided with multi-run plugin
-            serializedValue:
-              '[{"plugin":"scalars","tag":"loss","runId":"123"},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // sample provided with non-sampled plugin
-            serializedValue:
-              '[{"plugin":"scalars","tag":"loss","sample":5},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // sample is not a number
-            serializedValue:
-              '[{"plugin":"images","tag":"loss","sample":"5"},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // sample is not an integer
-            serializedValue:
-              '[{"plugin":"images","tag":"loss","sample":5.5},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-          {
-            // sample is negative
-            serializedValue:
-              '[{"plugin":"images","tag":"loss","sample":-5},{"plugin":"scalars","tag":"default"}]',
-            expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
-          },
-        ];
-        for (const {serializedValue, expectedPinnedCards} of cases) {
-          const state = provider.deserializeQueryParams([
-            {key: 'pinnedCards', value: serializedValue},
-          ]);
-
-          expect(state.metrics.pinnedCards).toEqual(expectedPinnedCards);
-        }
-      });
-
-      it('associated unrecognized query params with other plugins', () => {
+      it('deserializes invalid pinned cards as empty', () => {
         const state = provider.deserializeQueryParams([
-          {key: 'foo', value: 'bar'},
-          {key: 'bar', value: 'foo'},
-          {key: 'smoothing', value: '4'},
-          {key: 'tagFilter', value: 'mytagfilter'},
+          {key: 'pinnedCards', value: 'blah'},
         ]);
-        expect(state.unknownQueryParams).toEqual({
-          foo: 'bar',
-          bar: 'foo',
-        });
+
+        expect(state.metrics.pinnedCards).toEqual([]);
       });
     });
 

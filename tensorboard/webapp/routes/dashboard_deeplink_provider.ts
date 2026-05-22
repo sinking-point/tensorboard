@@ -23,14 +23,9 @@ import {
   getFeatureFlagsMetadata,
   getOverriddenFeatureFlags,
 } from '../feature_flag/store/feature_flag_selectors';
-import {
-  isPluginType,
-  isSampledPlugin,
-  isSingleRunPlugin,
-} from '../metrics/data_source/types';
-import {CardUniqueInfo} from '../metrics/types';
 import {GroupBy, GroupByKey} from '../runs/types';
 import * as selectors from '../selectors';
+import {parsePinnedCardsFromStorageText} from '../metrics/data_source/saved_pins_data_source';
 import {
   DeserializedState,
   PINNED_CARDS_KEY,
@@ -49,46 +44,10 @@ const COLOR_GROUP_REGEX_BY_EXP_VALUE_PREFIX = 'regex_by_exp:';
  */
 @Injectable()
 export class DashboardDeepLinkProvider extends DeepLinkProvider {
-  private getMetricsPinnedCards(
-    store: Store<State>
-  ): Observable<SerializableQueryParams> {
-    return combineLatest([
-      store.select(selectors.getPinnedCardsWithMetadata),
-      store.select(selectors.getUnresolvedImportedPinnedCards),
-    ]).pipe(
-      map(([pinnedCards, unresolvedImportedPinnedCards]) => {
-        if (!pinnedCards.length && !unresolvedImportedPinnedCards.length) {
-          return [];
-        }
-
-        const pinnedCardsToStore = pinnedCards.map(
-          ({plugin, tag, sample, runId}) => {
-            const info = {plugin, tag} as CardUniqueInfo;
-            if (isSingleRunPlugin(plugin)) {
-              info.runId = runId!;
-            }
-            if (isSampledPlugin(plugin)) {
-              info.sample = sample!;
-            }
-            return info;
-          }
-        );
-        // Intentionally order unresolved cards last, so that cards pinned by
-        // the user in this session have priority.
-        const cardsToStore = [
-          ...pinnedCardsToStore,
-          ...unresolvedImportedPinnedCards,
-        ];
-        return [{key: 'pinnedCards', value: JSON.stringify(cardsToStore)}];
-      })
-    );
-  }
-
   serializeStateToQueryParams(
     store: Store<State>
   ): Observable<SerializableQueryParams> {
     return combineLatest([
-      this.getMetricsPinnedCards(store),
       store.select(selectors.getMetricsTagFilter).pipe(
         map((filterText) => {
           if (!filterText) {
@@ -171,7 +130,7 @@ export class DashboardDeepLinkProvider extends DeepLinkProvider {
   deserializeQueryParams(
     queryParams: SerializableQueryParams
   ): DeserializedState {
-    let pinnedCards = null;
+    let pinnedCards: DeserializedState['metrics']['pinnedCards'] = [];
     let smoothing = null;
     let tagFilter = null;
     let groupBy: GroupBy | null = null;
@@ -181,7 +140,7 @@ export class DashboardDeepLinkProvider extends DeepLinkProvider {
     for (const {key, value} of queryParams) {
       switch (key) {
         case PINNED_CARDS_KEY:
-          pinnedCards = extractPinnedCardsFromURLText(value);
+          pinnedCards = parsePinnedCardsFromStorageText(value);
           break;
         case SMOOTHING_KEY:
           smoothing = Number(value);
@@ -225,7 +184,7 @@ export class DashboardDeepLinkProvider extends DeepLinkProvider {
     return {
       unknownQueryParams,
       metrics: {
-        pinnedCards: pinnedCards || [],
+        pinnedCards,
         smoothing,
         tagFilter,
       },
@@ -235,77 +194,4 @@ export class DashboardDeepLinkProvider extends DeepLinkProvider {
       },
     };
   }
-}
-
-function extractPinnedCardsFromURLText(
-  urlText: string
-): CardUniqueInfo[] | null {
-  // Check that the URL text parses.
-  let object;
-  try {
-    object = JSON.parse(urlText) as unknown;
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(object)) {
-    return null;
-  }
-
-  const result = [];
-  for (const item of object) {
-    // Validate types.
-    const isPluginString = typeof item.plugin === 'string';
-    const isRunString = typeof item.runId === 'string';
-    const isSampleNumber = typeof item.sample === 'number';
-    const isTagString = typeof item.tag === 'string';
-    const isRunTypeValid = isRunString || typeof item.runId === 'undefined';
-    const isSampleTypeValid =
-      isSampleNumber || typeof item.sample === 'undefined';
-    if (
-      !isPluginString ||
-      !isTagString ||
-      !isRunTypeValid ||
-      !isSampleTypeValid
-    ) {
-      continue;
-    }
-
-    // Required fields and range errors.
-    if (!isPluginType(item.plugin)) {
-      continue;
-    }
-    if (!item.tag) {
-      continue;
-    }
-    if (isSingleRunPlugin(item.plugin)) {
-      // A single run plugin must specify a non-empty run.
-      if (!item.runId) {
-        continue;
-      }
-    } else {
-      // A multi run plugin must not specify a run.
-      if (item.runId) {
-        continue;
-      }
-    }
-    if (isSampleNumber) {
-      if (!isSampledPlugin(item.plugin)) {
-        continue;
-      }
-      if (!Number.isInteger(item.sample) || item.sample < 0) {
-        continue;
-      }
-    }
-
-    // Assemble result.
-    const resultItem = {plugin: item.plugin, tag: item.tag} as CardUniqueInfo;
-    if (isRunString) {
-      resultItem.runId = item.runId;
-    }
-    if (isSampleNumber) {
-      resultItem.sample = item.sample;
-    }
-    result.push(resultItem);
-  }
-  return result;
 }

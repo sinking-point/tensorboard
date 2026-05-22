@@ -2549,7 +2549,6 @@ describe('metrics reducers', () => {
         beforeState,
         actions.cardPinStateToggled({
           cardId: 'pinnedCopy1',
-          canCreateNewPins: true,
           wasPinned: true,
         })
       );
@@ -2588,7 +2587,6 @@ describe('metrics reducers', () => {
         beforeState,
         actions.cardPinStateToggled({
           cardId: 'card1',
-          canCreateNewPins: true,
           wasPinned: true,
         })
       );
@@ -2646,7 +2644,6 @@ describe('metrics reducers', () => {
         beforeState,
         actions.cardPinStateToggled({
           cardId: 'card1',
-          canCreateNewPins: true,
           wasPinned: false,
         })
       );
@@ -2686,7 +2683,6 @@ describe('metrics reducers', () => {
       });
       const action = actions.cardPinStateToggled({
         cardId: 'card1',
-        canCreateNewPins: true,
         wasPinned: false,
       });
 
@@ -2704,7 +2700,6 @@ describe('metrics reducers', () => {
       });
       const action = actions.cardPinStateToggled({
         cardId: 'cardUnknown',
-        canCreateNewPins: true,
         wasPinned: false,
       });
 
@@ -2996,7 +2991,7 @@ describe('metrics reducers', () => {
       ]);
     });
 
-    it('does not clear unresolved imported pins if hydration is empty', () => {
+    it('keeps existing unresolved imported pins when URL has no pinned cards', () => {
       const beforeState = buildMetricsState({
         unresolvedImportedPinnedCards: [
           {plugin: PluginType.SCALARS, tag: 'accuracy'},
@@ -3026,7 +3021,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: 0.1}},
+        partialState: {metrics: {smoothing: 0.1}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3040,7 +3035,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: null}},
+        partialState: {metrics: {smoothing: null}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3053,7 +3048,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: null}},
+        partialState: {metrics: {smoothing: null}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3066,7 +3061,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: NaN}},
+        partialState: {metrics: {smoothing: NaN}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3079,7 +3074,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: -0.1}},
+        partialState: {metrics: {smoothing: -0.1}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3092,7 +3087,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: 100}},
+        partialState: {metrics: {smoothing: 100}},
       });
       const nextState = reducers(beforeState, action);
 
@@ -3105,7 +3100,7 @@ describe('metrics reducers', () => {
       });
       const action = routingActions.stateRehydratedFromUrl({
         routeKind: RouteKind.EXPERIMENT,
-        partialState: {metrics: {pinnedCards: [], smoothing: 0.2318421}},
+        partialState: {metrics: {smoothing: 0.2318421}},
       });
       const nextState = reducers(beforeState, action);
 

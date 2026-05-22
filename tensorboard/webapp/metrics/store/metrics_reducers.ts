@@ -50,7 +50,6 @@ import {ColumnHeaderType, DataTableMode} from '../../widgets/data_table/types';
 import {
   buildOrReturnStateWithPinnedCopy,
   buildOrReturnStateWithUnresolvedImportedPins,
-  canCreateNewPins,
   cardRangeSelectionEnabled,
   createPluginDataWithLoadable,
   createRunToLoadState,
@@ -517,12 +516,8 @@ const reducer = createReducer(
     ) {
       return state;
     }
-    // The URL contains pinned cards + unresolved imported pins. Keep these sets
-    // mutually exclusive, and do not add duplicate any unresolved imported
-    // cards.
-    const serializedCardUniqueInfos = new Set();
-
-    // Visit existing pins.
+    // Legacy URLs may still contain pinnedCards; merge into unresolved imports.
+    const serializedCardUniqueInfos = new Set<string>();
     for (const pinnedCardId of state.pinnedCardToOriginal.keys()) {
       const {plugin, tag, runId, sample} = state.cardMetadataMap[pinnedCardId];
       serializedCardUniqueInfos.add(
@@ -530,15 +525,11 @@ const reducer = createReducer(
       );
     }
 
-    // We need to include previous unresolved imported pins, because the new
-    // hydrated state might not include them. For example, navigating from
-    // experiment A (with pins) --> B --> A, we want to ensure that rehydration
-    // does not drop the old unresolved pins on A.
     const hydratedState = partialState as URLDeserializedState;
-    const unresolvedImportedPinnedCards = [] as CardUniqueInfo[];
+    const unresolvedImportedPinnedCards: CardUniqueInfo[] = [];
     for (const card of [
       ...state.unresolvedImportedPinnedCards,
-      ...hydratedState.metrics.pinnedCards,
+      ...(hydratedState.metrics.pinnedCards ?? []),
     ]) {
       const cardUniqueInfoString = serializeCardUniqueInfo(
         card.plugin,
@@ -1156,10 +1147,6 @@ const reducer = createReducer(
     const shouldPin = isPinnedCopy
       ? false
       : !state.cardToPinnedCopy.has(cardId);
-
-    if (shouldPin && !canCreateNewPins(state)) {
-      return state;
-    }
 
     let nextCardToPinnedCopy = new Map(state.cardToPinnedCopy);
     let nextCardToPinnedCopyCache = new Map(state.cardToPinnedCopyCache);

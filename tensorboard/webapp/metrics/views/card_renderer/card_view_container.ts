@@ -21,7 +21,7 @@ import {
 } from '@angular/core';
 import {Store} from '@ngrx/store';
 import {Observable} from 'rxjs';
-import {map, take, throttleTime, withLatestFrom} from 'rxjs/operators';
+import {map, take, throttleTime} from 'rxjs/operators';
 import {State} from '../../../app_state';
 import * as selectors from '../../../selectors';
 import {RunColorScale} from '../../../types/ui';
@@ -103,15 +103,11 @@ export class CardViewContainer {
   onPinStateChanged() {
     this.store
       .select(selectors.getCardPinnedState, this.cardId)
-      .pipe(
-        take(1),
-        withLatestFrom(this.store.select(selectors.getCanCreateNewPins))
-      )
-      .subscribe(([wasPinned, canCreateNewPins]) => {
+      .pipe(take(1))
+      .subscribe((wasPinned) => {
         this.store.dispatch(
           actions.cardPinStateToggled({
             cardId: this.cardId,
-            canCreateNewPins,
             wasPinned,
           })
         );

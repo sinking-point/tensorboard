@@ -24,10 +24,11 @@ export type DeserializedState = MetricsURLDeserializedState &
 
 export const SMOOTHING_KEY = 'smoothing';
 
-export const PINNED_CARDS_KEY = 'pinnedCards';
-
 export const RUN_COLOR_GROUP_KEY = 'runColorGroup';
 
 export const TAG_FILTER_KEY = 'tagFilter';
 
 export const RUN_FILTER_KEY = 'runFilter';
+
+/** @deprecated Pins are persisted in localStorage; kept for legacy URL migration. */
+export const PINNED_CARDS_KEY = 'pinnedCards';

@@ -28,14 +28,17 @@ import {
   withLatestFrom,
 } from 'rxjs/operators';
 import * as routingActions from '../../app_routing/actions';
+import {RouteKind} from '../../app_routing/types';
 import {State} from '../../app_state';
 import * as coreActions from '../../core/actions';
 import {getActivePlugin} from '../../core/store';
 import * as selectors from '../../selectors';
 import {DataLoadState} from '../../types/data';
+import {DeepReadonly} from '../../util/types';
 import * as actions from '../actions';
 import {
   isFailedTimeSeriesResponse,
+  isSampledPlugin,
   isSingleRunPlugin,
   MetricsDataSource,
   METRICS_PLUGIN_ID,
@@ -43,14 +46,19 @@ import {
   TimeSeriesRequest,
   TimeSeriesResponse,
   SavedPinsDataSource,
-  Tag,
 } from '../data_source/index';
 import {
   getCardLoadState,
   getCardMetadata,
   getMetricsTagMetadataLoadState,
 } from '../store';
-import {CardId, CardMetadata, PluginType} from '../types';
+import {
+  CardId,
+  CardIdWithMetadata,
+  CardMetadata,
+  CardUniqueInfo,
+  PluginType,
+} from '../types';
 
 export type CardFetchInfo = CardMetadata & {
   id: CardId;
@@ -171,9 +179,9 @@ export class MetricsEffects implements OnInitEffects {
 
   private readonly loadTimeSeries$;
 
-  private readonly addOrRemovePin$;
+  private readonly syncPinnedCardsToLocalStorage$;
 
-  private readonly loadSavedPins$;
+  private readonly loadPinnedCardsOnRehydrateFromUrl$;
 
   private readonly removeAllPins$;
 
@@ -307,43 +315,36 @@ export class MetricsEffects implements OnInitEffects {
       })
     );
 
-    this.addOrRemovePin$ = this.actions$.pipe(
-      ofType(actions.cardPinStateToggled),
+    this.syncPinnedCardsToLocalStorage$ = this.actions$.pipe(
+      ofType(
+        actions.cardPinStateToggled,
+        actions.metricsClearAllPinnedCards,
+        actions.metricsUnresolvedPinnedCardsFromLocalStorageAdded
+      ),
       withLatestFrom(
-        this.getVisibleCardFetchInfos(),
+        this.store.select(selectors.getPinnedCardsWithMetadata),
+        this.store.select(selectors.getUnresolvedImportedPinnedCards),
         this.store.select(selectors.getEnableGlobalPins),
-        this.store.select(selectors.getShouldPersistSettings),
-        this.store.select(selectors.getMetricsSavingPinsEnabled)
+        this.store.select(selectors.getShouldPersistSettings)
       ),
       filter(
-        ([
-          ,
-          ,
-          enableGlobalPinsFeature,
-          shouldPersistSettings,
-          isMetricsSavingPinsEnabled,
-        ]) =>
-          enableGlobalPinsFeature &&
-          shouldPersistSettings &&
-          isMetricsSavingPinsEnabled
+        ([, , , enableGlobalPinsFeature, shouldPersistSettings]) =>
+          enableGlobalPinsFeature && shouldPersistSettings
       ),
-      tap(([{cardId, canCreateNewPins, wasPinned}, fetchInfos]) => {
-        const card = fetchInfos.find((value) => value.id === cardId);
-        // Saving only scalar pinned cards.
-        if (!card || card.plugin !== PluginType.SCALARS) {
-          return;
-        }
-        if (wasPinned) {
-          this.savedPinsDataSource.removeScalarPin(card.tag);
-        } else if (canCreateNewPins) {
-          this.savedPinsDataSource.saveScalarPin(card.tag);
-        }
+      tap(([, pinnedCards, unresolvedImportedPinnedCards]) => {
+        this.savedPinsDataSource.setSavedPinnedCards(
+          pinnedCardsToUniqueInfo(pinnedCards, unresolvedImportedPinnedCards)
+        );
       })
     );
 
-    this.loadSavedPins$ = this.actions$.pipe(
-      // Should be dispatch before stateRehydratedFromUrl.
-      ofType(initAction),
+    this.loadPinnedCardsOnRehydrateFromUrl$ = this.actions$.pipe(
+      ofType(routingActions.stateRehydratedFromUrl),
+      filter(
+        ({routeKind}) =>
+          routeKind === RouteKind.EXPERIMENT ||
+          routeKind === RouteKind.COMPARE_EXPERIMENT
+      ),
       withLatestFrom(
         this.store.select(selectors.getEnableGlobalPins),
         this.store.select(selectors.getShouldPersistSettings),
@@ -361,17 +362,13 @@ export class MetricsEffects implements OnInitEffects {
           isMetricsSavingPinsEnabled
       ),
       tap(() => {
-        const tags = this.savedPinsDataSource.getSavedScalarPins();
-        if (!tags || tags.length === 0) {
+        const savedPinnedCards = this.savedPinsDataSource.getSavedPinnedCards();
+        if (savedPinnedCards.length === 0) {
           return;
         }
-        const unresolvedPinnedCards = tags.map((tag) => ({
-          plugin: PluginType.SCALARS,
-          tag: tag,
-        }));
         this.store.dispatch(
           actions.metricsUnresolvedPinnedCardsFromLocalStorageAdded({
-            cards: unresolvedPinnedCards,
+            cards: savedPinnedCards,
           })
         );
       })
@@ -381,22 +378,14 @@ export class MetricsEffects implements OnInitEffects {
       ofType(actions.metricsClearAllPinnedCards),
       withLatestFrom(
         this.store.select(selectors.getEnableGlobalPins),
-        this.store.select(selectors.getShouldPersistSettings),
-        this.store.select(selectors.getMetricsSavingPinsEnabled)
+        this.store.select(selectors.getShouldPersistSettings)
       ),
       filter(
-        ([
-          ,
-          enableGlobalPinsFeature,
-          shouldPersistSettings,
-          isMetricsSavingPinsEnabled,
-        ]) =>
-          enableGlobalPinsFeature &&
-          shouldPersistSettings &&
-          isMetricsSavingPinsEnabled
+        ([, enableGlobalPinsFeature, shouldPersistSettings]) =>
+          enableGlobalPinsFeature && shouldPersistSettings
       ),
       tap(() => {
-        this.savedPinsDataSource.removeAllScalarPins();
+        this.savedPinsDataSource.clearSavedPinnedCards();
       })
     );
 
@@ -404,26 +393,36 @@ export class MetricsEffects implements OnInitEffects {
       ofType(actions.metricsEnableSavingPinsToggled),
       withLatestFrom(
         this.store.select(selectors.getPinnedCardsWithMetadata),
+        this.store.select(selectors.getUnresolvedImportedPinnedCards),
         this.store.select(selectors.getEnableGlobalPins),
         this.store.select(selectors.getShouldPersistSettings),
         this.store.select(selectors.getMetricsSavingPinsEnabled)
       ),
       filter(
-        ([, , enableGlobalPins, getShouldPersistSettings]) =>
+        ([, , , enableGlobalPins, getShouldPersistSettings]) =>
           enableGlobalPins && getShouldPersistSettings
       ),
-      tap(([, pinnedCards, , , getMetricsSavingPinsEnabled]) => {
-        if (getMetricsSavingPinsEnabled) {
-          const tags: Tag[] = pinnedCards
-            .map((card) => {
-              return card.plugin === PluginType.SCALARS ? card.tag : null;
-            })
-            .filter((v): v is Tag => v !== null);
-          this.savedPinsDataSource.saveScalarPins(tags);
-        } else {
-          this.savedPinsDataSource.removeAllScalarPins();
+      tap(
+        ([
+          ,
+          pinnedCards,
+          unresolvedImportedPinnedCards,
+          ,
+          ,
+          getMetricsSavingPinsEnabled,
+        ]) => {
+          if (getMetricsSavingPinsEnabled) {
+            this.savedPinsDataSource.setSavedPinnedCards(
+              pinnedCardsToUniqueInfo(
+                pinnedCards,
+                unresolvedImportedPinnedCards
+              )
+            );
+          } else {
+            this.savedPinsDataSource.clearSavedPinnedCards();
+          }
         }
-      })
+      )
     );
 
     this.dataEffects$ = createEffect(
@@ -440,13 +439,13 @@ export class MetricsEffects implements OnInitEffects {
           this.loadTimeSeries$,
 
           /**
-           * Subscribes to: cardPinStateToggled.
+           * Subscribes to: pin state changes.
            */
-          this.addOrRemovePin$,
+          this.syncPinnedCardsToLocalStorage$,
           /**
-           * Subscribes to: dashboard shown (initAction).
+           * Subscribes to: stateRehydratedFromUrl.
            */
-          this.loadSavedPins$,
+          this.loadPinnedCardsOnRehydrateFromUrl$,
           /**
            * Subscribes to: metricsClearAllPinnedCards.
            */
@@ -462,7 +461,27 @@ export class MetricsEffects implements OnInitEffects {
   }
 }
 
+function pinnedCardsToUniqueInfo(
+  pinnedCards: readonly DeepReadonly<CardIdWithMetadata>[],
+  unresolvedImportedPinnedCards: readonly CardUniqueInfo[]
+): CardUniqueInfo[] {
+  const pinnedCardsToStore = pinnedCards.map(
+    ({plugin, tag, sample, runId}) => {
+      const info = {plugin, tag} as CardUniqueInfo;
+      if (isSingleRunPlugin(plugin)) {
+        info.runId = runId!;
+      }
+      if (isSampledPlugin(plugin)) {
+        info.sample = sample!;
+      }
+      return info;
+    }
+  );
+  return [...pinnedCardsToStore, ...unresolvedImportedPinnedCards];
+}
+
 export const TEST_ONLY = {
   getCardFetchInfo,
   initAction,
+  pinnedCardsToUniqueInfo,
 };

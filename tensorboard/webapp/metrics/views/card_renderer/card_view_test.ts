@@ -147,7 +147,6 @@ describe('card view test', () => {
     expect(dispatchedActions).toEqual([
       actions.cardPinStateToggled({
         cardId: 'cardId',
-        canCreateNewPins: true,
         wasPinned: false,
       }),
     ]);
@@ -160,12 +159,10 @@ describe('card view test', () => {
     expect(dispatchedActions).toEqual([
       actions.cardPinStateToggled({
         cardId: 'cardId',
-        canCreateNewPins: true,
         wasPinned: false,
       }),
       actions.cardPinStateToggled({
         cardId: 'cardId',
-        canCreateNewPins: true,
         wasPinned: true,
       }),
     ]);

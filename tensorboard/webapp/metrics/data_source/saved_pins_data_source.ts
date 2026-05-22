@@ -13,50 +13,136 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 import {Injectable} from '@angular/core';
-import {Tag} from './types';
+import {
+  isPluginType,
+  isSampledPlugin,
+  isSingleRunPlugin,
+  PluginType,
+} from './types';
+import {CardUniqueInfo} from '../internal_types';
 
-const SAVED_SCALAR_PINS_KEY = 'tb-saved-scalar-pins';
+const SAVED_PINS_KEY = 'tb-saved-pinned-cards';
+const LEGACY_SCALAR_PINS_KEY = 'tb-saved-scalar-pins';
 
 @Injectable()
 export class SavedPinsDataSource {
-  saveScalarPin(tag: Tag): void {
-    const existingPins = this.getSavedScalarPins();
-    if (!existingPins.includes(tag)) {
-      existingPins.push(tag);
+  setSavedPinnedCards(cards: CardUniqueInfo[]): void {
+    window.localStorage.setItem(SAVED_PINS_KEY, JSON.stringify(cards));
+  }
+
+  getSavedPinnedCards(): CardUniqueInfo[] {
+    const savedPins = window.localStorage.getItem(SAVED_PINS_KEY);
+    if (savedPins !== null) {
+      return parsePinnedCardsFromStorageText(savedPins);
     }
-    window.localStorage.setItem(
-      SAVED_SCALAR_PINS_KEY,
-      JSON.stringify(existingPins)
-    );
+    return migrateLegacyScalarPinsFromLocalStorage() ?? [];
   }
 
-  saveScalarPins(tags: Tag[]): void {
-    const existingPins = this.getSavedScalarPins();
-    const newTags = tags.filter((v) => !existingPins.includes(v));
-    existingPins.push(...newTags);
-    window.localStorage.setItem(
-      SAVED_SCALAR_PINS_KEY,
-      JSON.stringify(existingPins)
-    );
+  clearSavedPinnedCards(): void {
+    window.localStorage.setItem(SAVED_PINS_KEY, JSON.stringify([]));
   }
+}
 
-  removeScalarPin(tag: Tag): void {
-    const existingPins = this.getSavedScalarPins();
-    window.localStorage.setItem(
-      SAVED_SCALAR_PINS_KEY,
-      JSON.stringify(existingPins.filter((pin) => pin !== tag))
-    );
+export function parsePinnedCardsFromStorageText(
+  storageText: string
+): CardUniqueInfo[] {
+  let object;
+  try {
+    object = JSON.parse(storageText) as unknown;
+  } catch {
+    return [];
   }
-
-  getSavedScalarPins(): Tag[] {
-    const savedPins = window.localStorage.getItem(SAVED_SCALAR_PINS_KEY);
-    if (savedPins) {
-      return JSON.parse(savedPins) as Tag[];
-    }
+  if (!Array.isArray(object)) {
     return [];
   }
 
-  removeAllScalarPins(): void {
-    window.localStorage.setItem(SAVED_SCALAR_PINS_KEY, JSON.stringify([]));
+  const result = [];
+  for (const item of object) {
+    const isPluginString = typeof item.plugin === 'string';
+    const isRunString = typeof item.runId === 'string';
+    const isSampleNumber = typeof item.sample === 'number';
+    const isTagString = typeof item.tag === 'string';
+    const isRunTypeValid = isRunString || typeof item.runId === 'undefined';
+    const isSampleTypeValid =
+      isSampleNumber || typeof item.sample === 'undefined';
+    if (
+      !isPluginString ||
+      !isTagString ||
+      !isRunTypeValid ||
+      !isSampleTypeValid
+    ) {
+      continue;
+    }
+
+    if (!isPluginType(item.plugin)) {
+      continue;
+    }
+    if (!item.tag) {
+      continue;
+    }
+    if (isSingleRunPlugin(item.plugin)) {
+      if (!item.runId) {
+        continue;
+      }
+    } else {
+      if (item.runId) {
+        continue;
+      }
+    }
+    if (isSampleNumber) {
+      if (!isSampledPlugin(item.plugin)) {
+        continue;
+      }
+      if (!Number.isInteger(item.sample) || item.sample < 0) {
+        continue;
+      }
+    }
+
+    const resultItem = {plugin: item.plugin, tag: item.tag} as CardUniqueInfo;
+    if (isRunString) {
+      resultItem.runId = item.runId;
+    }
+    if (isSampleNumber) {
+      resultItem.sample = item.sample;
+    }
+    result.push(resultItem);
   }
+  return result;
+}
+
+/**
+ * One-time migration from tb-saved-scalar-pins (tag strings) to
+ * tb-saved-pinned-cards (CardUniqueInfo[]). Removes the legacy key after read.
+ */
+export function migrateLegacyScalarPinsFromLocalStorage(): CardUniqueInfo[] | null {
+  const legacyPins = window.localStorage.getItem(LEGACY_SCALAR_PINS_KEY);
+  if (legacyPins === null) {
+    return null;
+  }
+
+  let tags: unknown;
+  try {
+    tags = JSON.parse(legacyPins) as unknown;
+  } catch {
+    window.localStorage.removeItem(LEGACY_SCALAR_PINS_KEY);
+    return null;
+  }
+  if (!Array.isArray(tags)) {
+    window.localStorage.removeItem(LEGACY_SCALAR_PINS_KEY);
+    return null;
+  }
+
+  const cards: CardUniqueInfo[] = [];
+  for (const tag of tags) {
+    if (typeof tag !== 'string' || !tag) {
+      continue;
+    }
+    cards.push({plugin: PluginType.SCALARS, tag});
+  }
+
+  window.localStorage.removeItem(LEGACY_SCALAR_PINS_KEY);
+  if (cards.length > 0) {
+    window.localStorage.setItem(SAVED_PINS_KEY, JSON.stringify(cards));
+  }
+  return cards;
 }

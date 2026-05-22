@@ -420,17 +420,13 @@ export function buildStepIndexMetadata(
 
 @Injectable()
 export class TestingSavedPinsDataSource {
-  saveScalarPin(tag: Tag) {}
+  setSavedPinnedCards() {}
 
-  saveScalarPins(tag: Tag[]) {}
-
-  removeScalarPin(tag: Tag) {}
-
-  getSavedScalarPins() {
+  getSavedPinnedCards() {
     return [];
   }
 
-  removeAllScalarPins() {}
+  clearSavedPinnedCards() {}
 }
 
 export function provideTestingSavedPinsDataSource() {

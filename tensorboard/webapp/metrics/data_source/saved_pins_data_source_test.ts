@@ -13,9 +13,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 import {TestBed} from '@angular/core/testing';
-import {SavedPinsDataSource} from './saved_pins_data_source';
+import {PluginType} from './types';
+import {
+  migrateLegacyScalarPinsFromLocalStorage,
+  parsePinnedCardsFromStorageText,
+  SavedPinsDataSource,
+} from './saved_pins_data_source';
 
-const SAVED_SCALAR_PINS_KEY = 'tb-saved-scalar-pins';
+const SAVED_PINS_KEY = 'tb-saved-pinned-cards';
+const LEGACY_SCALAR_PINS_KEY = 'tb-saved-scalar-pins';
 
 describe('SavedPinsDataSource Test', () => {
   let mockStorage: Record<string, string>;
@@ -31,7 +37,10 @@ describe('SavedPinsDataSource Test', () => {
     mockStorage = {};
     spyOn(window.localStorage, 'setItem').and.callFake(
       (key: string, value: string) => {
-        if (key !== SAVED_SCALAR_PINS_KEY) {
+        if (
+          key !== SAVED_PINS_KEY &&
+          key !== LEGACY_SCALAR_PINS_KEY
+        ) {
           throw new Error('incorrect key used');
         }
 
@@ -40,119 +49,182 @@ describe('SavedPinsDataSource Test', () => {
     );
 
     spyOn(window.localStorage, 'getItem').and.callFake((key: string) => {
-      if (key !== SAVED_SCALAR_PINS_KEY) {
+      if (
+        key !== SAVED_PINS_KEY &&
+        key !== LEGACY_SCALAR_PINS_KEY
+      ) {
         throw new Error('incorrect key used');
       }
 
-      return mockStorage[key];
+      return mockStorage[key] ?? null;
+    });
+
+    spyOn(window.localStorage, 'removeItem').and.callFake((key: string) => {
+      if (
+        key !== SAVED_PINS_KEY &&
+        key !== LEGACY_SCALAR_PINS_KEY
+      ) {
+        throw new Error('incorrect key used');
+      }
+
+      delete mockStorage[key];
     });
   });
 
-  describe('getSavedScalarPins', () => {
-    it('gets the saved scalar pins', () => {
+  describe('getSavedPinnedCards', () => {
+    it('gets the saved pinned cards', () => {
       window.localStorage.setItem(
-        SAVED_SCALAR_PINS_KEY,
-        JSON.stringify(['new_tag'])
+        SAVED_PINS_KEY,
+        JSON.stringify([{plugin: PluginType.SCALARS, tag: 'new_tag'}])
       );
 
-      const result = dataSource.getSavedScalarPins();
+      const result = dataSource.getSavedPinnedCards();
 
-      expect(result).toEqual(['new_tag']);
+      expect(result).toEqual([{plugin: PluginType.SCALARS, tag: 'new_tag'}]);
     });
 
     it('returns empty list if there is no saved pins', () => {
-      const result = dataSource.getSavedScalarPins();
+      const result = dataSource.getSavedPinnedCards();
 
       expect(result).toEqual([]);
     });
-  });
 
-  describe('saveScalarPin', () => {
-    it('stores the provided tag in the local storage', () => {
-      dataSource.saveScalarPin('tag1');
-
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1']);
-    });
-
-    it('adds the provided tag to the existing list', () => {
+    it('migrates legacy scalar tag pins when the new key is absent', () => {
       window.localStorage.setItem(
-        SAVED_SCALAR_PINS_KEY,
-        JSON.stringify(['tag1'])
+        LEGACY_SCALAR_PINS_KEY,
+        JSON.stringify(['loss', 'accuracy'])
       );
 
-      dataSource.saveScalarPin('tag2');
+      const result = dataSource.getSavedPinnedCards();
 
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1', 'tag2']);
+      expect(result).toEqual([
+        {plugin: PluginType.SCALARS, tag: 'loss'},
+        {plugin: PluginType.SCALARS, tag: 'accuracy'},
+      ]);
+      expect(window.localStorage.getItem(LEGACY_SCALAR_PINS_KEY)).toBeNull();
+      expect(window.localStorage.getItem(SAVED_PINS_KEY)).toBe(
+        JSON.stringify([
+          {plugin: PluginType.SCALARS, tag: 'loss'},
+          {plugin: PluginType.SCALARS, tag: 'accuracy'},
+        ])
+      );
     });
 
-    it('does not add the provided tag if it already exists', () => {
+    it('prefers the new key over legacy scalar pins', () => {
       window.localStorage.setItem(
-        SAVED_SCALAR_PINS_KEY,
-        JSON.stringify(['tag1', 'tag2'])
+        LEGACY_SCALAR_PINS_KEY,
+        JSON.stringify(['legacy_only'])
+      );
+      window.localStorage.setItem(
+        SAVED_PINS_KEY,
+        JSON.stringify([{plugin: PluginType.SCALARS, tag: 'new_tag'}])
       );
 
-      dataSource.saveScalarPin('tag2');
+      const result = dataSource.getSavedPinnedCards();
 
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1', 'tag2']);
-    });
-  });
-
-  describe('saveScalarPins', () => {
-    it('stores the provided tags in the local storage', () => {
-      dataSource.saveScalarPins(['tag1', 'tag2']);
-
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1', 'tag2']);
-    });
-
-    it('adds the provided tags to the existing list', () => {
-      window.localStorage.setItem(
-        SAVED_SCALAR_PINS_KEY,
-        JSON.stringify(['tag1'])
+      expect(result).toEqual([{plugin: PluginType.SCALARS, tag: 'new_tag'}]);
+      expect(window.localStorage.getItem(LEGACY_SCALAR_PINS_KEY)).toBe(
+        JSON.stringify(['legacy_only'])
       );
-
-      dataSource.saveScalarPins(['tag2']);
-
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1', 'tag2']);
-    });
-
-    it('does not add the tag if it already exists', () => {
-      window.localStorage.setItem(
-        SAVED_SCALAR_PINS_KEY,
-        JSON.stringify(['tag1', 'tag2'])
-      );
-
-      dataSource.saveScalarPins(['tag2', 'tag3']);
-
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1', 'tag2', 'tag3']);
     });
   });
 
-  describe('removeScalarPin', () => {
-    it('removes the given tag if it exists', () => {
-      dataSource.saveScalarPin('tag3');
+  describe('setSavedPinnedCards', () => {
+    it('stores the provided cards in local storage', () => {
+      dataSource.setSavedPinnedCards([
+        {plugin: PluginType.SCALARS, tag: 'tag1'},
+      ]);
 
-      dataSource.removeScalarPin('tag3');
-
-      expect(dataSource.getSavedScalarPins().length).toEqual(0);
+      expect(dataSource.getSavedPinnedCards()).toEqual([
+        {plugin: PluginType.SCALARS, tag: 'tag1'},
+      ]);
     });
 
-    it('does not remove anything if the given tag does not exist', () => {
-      dataSource.saveScalarPin('tag1');
+    it('replaces existing cards', () => {
+      dataSource.setSavedPinnedCards([
+        {plugin: PluginType.SCALARS, tag: 'tag1'},
+      ]);
+      dataSource.setSavedPinnedCards([
+        {plugin: PluginType.SCALARS, tag: 'tag2'},
+      ]);
 
-      dataSource.removeScalarPin('tag3');
-
-      expect(dataSource.getSavedScalarPins()).toEqual(['tag1']);
+      expect(dataSource.getSavedPinnedCards()).toEqual([
+        {plugin: PluginType.SCALARS, tag: 'tag2'},
+      ]);
     });
   });
 
-  describe('removeAllScalarPins', () => {
+  describe('clearSavedPinnedCards', () => {
     it('removes all existing pins', () => {
-      dataSource.saveScalarPin('tag3');
-      dataSource.saveScalarPin('tag4');
+      dataSource.setSavedPinnedCards([
+        {plugin: PluginType.SCALARS, tag: 'tag3'},
+        {plugin: PluginType.SCALARS, tag: 'tag4'},
+      ]);
 
-      dataSource.removeAllScalarPins();
+      dataSource.clearSavedPinnedCards();
 
-      expect(dataSource.getSavedScalarPins().length).toEqual(0);
+      expect(dataSource.getSavedPinnedCards().length).toEqual(0);
     });
+  });
+});
+
+describe('migrateLegacyScalarPinsFromLocalStorage', () => {
+  let mockStorage: Record<string, string>;
+
+  beforeEach(() => {
+    mockStorage = {};
+    spyOn(window.localStorage, 'setItem').and.callFake(
+      (key: string, value: string) => {
+        mockStorage[key] = value;
+      }
+    );
+    spyOn(window.localStorage, 'getItem').and.callFake(
+      (key: string) => mockStorage[key] ?? null
+    );
+    spyOn(window.localStorage, 'removeItem').and.callFake((key: string) => {
+      delete mockStorage[key];
+    });
+  });
+
+  it('returns null when legacy key is absent', () => {
+    expect(migrateLegacyScalarPinsFromLocalStorage()).toBeNull();
+  });
+
+  it('migrates valid legacy tags and removes the legacy key', () => {
+    window.localStorage.setItem(
+      LEGACY_SCALAR_PINS_KEY,
+      JSON.stringify(['tag1'])
+    );
+
+    expect(migrateLegacyScalarPinsFromLocalStorage()).toEqual([
+      {plugin: PluginType.SCALARS, tag: 'tag1'},
+    ]);
+    expect(window.localStorage.getItem(LEGACY_SCALAR_PINS_KEY)).toBeNull();
+  });
+});
+
+describe('parsePinnedCardsFromStorageText', () => {
+  it('sanitizes pinned cards on deserialization', () => {
+    const cases = [
+      {
+        serializedValue: 'blah[{"plugin":"scalars","tag":"accuracy"}]',
+        expectedPinnedCards: [],
+      },
+      {
+        serializedValue:
+          '[{"tag":"loss"},{"plugin":"scalars","tag":"default"}]',
+        expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
+      },
+      {
+        serializedValue:
+          '[{"plugin":"unknown","tag":"loss"},{"plugin":"scalars","tag":"default"}]',
+        expectedPinnedCards: [{plugin: PluginType.SCALARS, tag: 'default'}],
+      },
+    ];
+    for (const {serializedValue, expectedPinnedCards} of cases) {
+      expect(parsePinnedCardsFromStorageText(serializedValue)).toEqual(
+        expectedPinnedCards
+      );
+    }
   });
 });

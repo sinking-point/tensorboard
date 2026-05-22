@@ -17,6 +17,7 @@ import {provideMockActions} from '@ngrx/effects/testing';
 import {Action, Store} from '@ngrx/store';
 import {MockStore, provideMockStore} from '@ngrx/store/testing';
 import {of, Subject} from 'rxjs';
+import * as routingActions from '../../app_routing/actions';
 import {buildNavigatedAction, buildRoute} from '../../app_routing/testing';
 import {RouteKind} from '../../app_routing/types';
 import {State} from '../../app_state';
@@ -788,108 +789,44 @@ describe('metrics effects', () => {
       }
     });
 
-    describe('addOrRemovePin', () => {
-      let saveScalarPinSpy: jasmine.Spy;
-      let removeScalarPinSpy: jasmine.Spy;
+    describe('syncPinnedCardsToLocalStorage', () => {
+      let setSavedPinnedCardsSpy: jasmine.Spy;
 
       beforeEach(() => {
-        saveScalarPinSpy = spyOn(savedPinsDataSource, 'saveScalarPin');
-        removeScalarPinSpy = spyOn(savedPinsDataSource, 'removeScalarPin');
-
+        setSavedPinnedCardsSpy = spyOn(
+          savedPinsDataSource,
+          'setSavedPinnedCards'
+        );
         store.overrideSelector(selectors.getEnableGlobalPins, true);
-        store.overrideSelector(TEST_ONLY.getCardFetchInfo, {
-          id: 'card1',
-          plugin: PluginType.SCALARS,
-          tag: 'tagA',
-          runId: null,
-          loadState: DataLoadState.LOADED,
-        });
+        store.overrideSelector(selectors.getPinnedCardsWithMetadata, [
+          {
+            cardId: 'card1',
+            ...createCardMetadata(PluginType.SCALARS),
+            tag: 'tagA',
+          },
+        ]);
         store.overrideSelector(
-          selectors.getVisibleCardIdSet,
-          new Set(['card1'])
+          selectors.getUnresolvedImportedPinnedCards,
+          [{plugin: PluginType.SCALARS, tag: 'tagB'}]
         );
         store.refreshState();
       });
 
-      it('removes scalar pin if the given card was pinned', () => {
-        actions$.next(
-          actions.cardPinStateToggled({
-            cardId: 'card1',
-            wasPinned: true,
-            canCreateNewPins: true,
-          })
-        );
-
-        expect(removeScalarPinSpy).toHaveBeenCalledWith('tagA');
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-      });
-
-      it('pins the card if the given card was not pinned and canCreateNewPins is true', () => {
+      it('saves pinned cards to localStorage when pin state changes', () => {
         actions$.next(
           actions.cardPinStateToggled({
             cardId: 'card1',
             wasPinned: false,
-            canCreateNewPins: true,
           })
         );
 
-        expect(saveScalarPinSpy).toHaveBeenCalledWith('tagA');
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).toHaveBeenCalledWith([
+          {plugin: PluginType.SCALARS, tag: 'tagA'},
+          {plugin: PluginType.SCALARS, tag: 'tagB'},
+        ]);
       });
 
-      it('does not pin the card if the given card was not pinned and canCreateNewPins is false', () => {
-        actions$.next(
-          actions.cardPinStateToggled({
-            cardId: 'card1',
-            wasPinned: false,
-            canCreateNewPins: false,
-          })
-        );
-
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
-      });
-
-      it('does not pin the card if the plugin type is not a scalar', () => {
-        store.overrideSelector(TEST_ONLY.getCardFetchInfo, {
-          id: 'card2',
-          plugin: PluginType.HISTOGRAMS,
-          tag: 'tagA',
-          runId: null,
-          loadState: DataLoadState.LOADED,
-        });
-        store.overrideSelector(
-          selectors.getVisibleCardIdSet,
-          new Set(['card2'])
-        );
-        store.refreshState();
-
-        actions$.next(
-          actions.cardPinStateToggled({
-            cardId: 'card2',
-            wasPinned: false,
-            canCreateNewPins: true,
-          })
-        );
-
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
-      });
-
-      it('does not pin the card if there is no matching card', () => {
-        actions$.next(
-          actions.cardPinStateToggled({
-            cardId: 'card3',
-            wasPinned: false,
-            canCreateNewPins: true,
-          })
-        );
-
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
-      });
-
-      it('does not pin the card if getEnableGlobalPins is false', () => {
+      it('does not save if getEnableGlobalPins is false', () => {
         store.overrideSelector(selectors.getEnableGlobalPins, false);
         store.refreshState();
 
@@ -897,15 +834,13 @@ describe('metrics effects', () => {
           actions.cardPinStateToggled({
             cardId: 'card1',
             wasPinned: false,
-            canCreateNewPins: true,
           })
         );
 
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
 
-      it('does not pin the card if getShouldPersistSettings is false', () => {
+      it('does not save if getShouldPersistSettings is false', () => {
         store.overrideSelector(selectors.getShouldPersistSettings, false);
         store.refreshState();
 
@@ -913,51 +848,37 @@ describe('metrics effects', () => {
           actions.cardPinStateToggled({
             cardId: 'card1',
             wasPinned: false,
-            canCreateNewPins: true,
           })
         );
 
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
-      });
-
-      it('does not pin the card if getMetricsSavingPinsEnabled is false', () => {
-        store.overrideSelector(selectors.getMetricsSavingPinsEnabled, false);
-        store.refreshState();
-
-        actions$.next(
-          actions.cardPinStateToggled({
-            cardId: 'card1',
-            wasPinned: false,
-            canCreateNewPins: true,
-          })
-        );
-
-        expect(saveScalarPinSpy).not.toHaveBeenCalled();
-        expect(removeScalarPinSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
     });
 
-    describe('loadSavedPins', () => {
-      const fakeTagList = ['tagA', 'tagB'];
-      const fakeUniqueCardInfos = fakeTagList.map((tag) => ({
-        plugin: PluginType.SCALARS,
-        tag: tag,
-      }));
-      let getSavedScalarPinsSpy: jasmine.Spy;
+    describe('loadPinnedCardsOnRehydrateFromUrl', () => {
+      const fakeUniqueCardInfos = [
+        {plugin: PluginType.SCALARS, tag: 'tagA'},
+        {plugin: PluginType.SCALARS, tag: 'tagB'},
+      ];
+      let getSavedPinnedCardsSpy: jasmine.Spy;
 
       beforeEach(() => {
         store.overrideSelector(selectors.getEnableGlobalPins, true);
         store.refreshState();
       });
 
-      it('dispatches unresolvedPinnedCards action if tag is given', () => {
-        getSavedScalarPinsSpy = spyOn(
+      it('dispatches unresolvedPinnedCards action if cards are saved', () => {
+        getSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'getSavedScalarPins'
-        ).and.returnValue(['tagA', 'tagB']);
+          'getSavedPinnedCards'
+        ).and.returnValue(fakeUniqueCardInfos);
 
-        actions$.next(TEST_ONLY.initAction());
+        actions$.next(
+          routingActions.stateRehydratedFromUrl({
+            routeKind: RouteKind.EXPERIMENT,
+            partialState: {metrics: {}},
+          })
+        );
 
         expect(actualActions).toEqual([
           actions.metricsUnresolvedPinnedCardsFromLocalStorageAdded({
@@ -966,73 +887,93 @@ describe('metrics effects', () => {
         ]);
       });
 
-      it('does not dispatch unresolvedPinnedCards action if tag is an empty list', () => {
-        getSavedScalarPinsSpy = spyOn(
+      it('does not dispatch if saved cards are empty', () => {
+        getSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'getSavedScalarPins'
+          'getSavedPinnedCards'
         ).and.returnValue([]);
 
-        actions$.next(TEST_ONLY.initAction());
+        actions$.next(
+          routingActions.stateRehydratedFromUrl({
+            routeKind: RouteKind.EXPERIMENT,
+            partialState: {metrics: {}},
+          })
+        );
 
         expect(actualActions).toEqual([]);
       });
 
       it('does not load saved pins if getEnableGlobalPins is false', () => {
-        getSavedScalarPinsSpy = spyOn(
+        getSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'getSavedScalarPins'
-        ).and.returnValue(['tagA', 'tagB']);
+          'getSavedPinnedCards'
+        ).and.returnValue(fakeUniqueCardInfos);
         store.overrideSelector(selectors.getEnableGlobalPins, false);
         store.refreshState();
 
-        actions$.next(TEST_ONLY.initAction());
+        actions$.next(
+          routingActions.stateRehydratedFromUrl({
+            routeKind: RouteKind.EXPERIMENT,
+            partialState: {metrics: {}},
+          })
+        );
 
         expect(actualActions).toEqual([]);
       });
 
       it('does not load saved pins if getShouldPersistSettings is false', () => {
-        getSavedScalarPinsSpy = spyOn(
+        getSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'getSavedScalarPins'
-        ).and.returnValue(['tagA', 'tagB']);
+          'getSavedPinnedCards'
+        ).and.returnValue(fakeUniqueCardInfos);
         store.overrideSelector(selectors.getShouldPersistSettings, false);
         store.refreshState();
 
-        actions$.next(TEST_ONLY.initAction());
+        actions$.next(
+          routingActions.stateRehydratedFromUrl({
+            routeKind: RouteKind.EXPERIMENT,
+            partialState: {metrics: {}},
+          })
+        );
 
         expect(actualActions).toEqual([]);
       });
 
       it('does not load saved pins if getMetricsSavingPinsEnabled is false', () => {
-        getSavedScalarPinsSpy = spyOn(
+        getSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'getSavedScalarPins'
-        ).and.returnValue(['tagA', 'tagB']);
+          'getSavedPinnedCards'
+        ).and.returnValue(fakeUniqueCardInfos);
         store.overrideSelector(selectors.getMetricsSavingPinsEnabled, false);
         store.refreshState();
 
-        actions$.next(TEST_ONLY.initAction());
+        actions$.next(
+          routingActions.stateRehydratedFromUrl({
+            routeKind: RouteKind.EXPERIMENT,
+            partialState: {metrics: {}},
+          })
+        );
 
         expect(actualActions).toEqual([]);
       });
     });
 
     describe('removeAllPins', () => {
-      let removeAllScalarPinsSpy: jasmine.Spy;
+      let clearSavedPinnedCardsSpy: jasmine.Spy;
 
       beforeEach(() => {
-        removeAllScalarPinsSpy = spyOn(
+        clearSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'removeAllScalarPins'
+          'clearSavedPinnedCards'
         );
         store.overrideSelector(selectors.getEnableGlobalPins, true);
         store.refreshState();
       });
 
-      it('removes all pins by calling removeAllScalarPins method', () => {
+      it('removes all pins by calling clearSavedPinnedCards method', () => {
         actions$.next(actions.metricsClearAllPinnedCards());
 
-        expect(removeAllScalarPinsSpy).toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).toHaveBeenCalled();
       });
 
       it('does not remove pins if getEnableGlobalPins is false', () => {
@@ -1041,7 +982,7 @@ describe('metrics effects', () => {
 
         actions$.next(actions.metricsClearAllPinnedCards());
 
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
 
       it('does not remove pins if getShouldPersistSettings is false', () => {
@@ -1050,29 +991,23 @@ describe('metrics effects', () => {
 
         actions$.next(actions.metricsClearAllPinnedCards());
 
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
-      });
-
-      it('does not remove pins if getMetricsSavingPinsEnabled is false', () => {
-        store.overrideSelector(selectors.getMetricsSavingPinsEnabled, false);
-        store.refreshState();
-
-        actions$.next(actions.metricsClearAllPinnedCards());
-
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
     });
 
     describe('addOrRemovePinsOnToggle', () => {
-      let removeAllScalarPinsSpy: jasmine.Spy;
-      let saveScalarPinsSpy: jasmine.Spy;
+      let clearSavedPinnedCardsSpy: jasmine.Spy;
+      let setSavedPinnedCardsSpy: jasmine.Spy;
 
       beforeEach(() => {
-        removeAllScalarPinsSpy = spyOn(
+        clearSavedPinnedCardsSpy = spyOn(
           savedPinsDataSource,
-          'removeAllScalarPins'
+          'clearSavedPinnedCards'
         );
-        saveScalarPinsSpy = spyOn(savedPinsDataSource, 'saveScalarPins');
+        setSavedPinnedCardsSpy = spyOn(
+          savedPinsDataSource,
+          'setSavedPinnedCards'
+        );
         store.overrideSelector(selectors.getPinnedCardsWithMetadata, [
           {
             cardId: 'card1',
@@ -1083,6 +1018,7 @@ describe('metrics effects', () => {
             cardId: 'card2',
             ...createCardMetadata(PluginType.IMAGES),
             tag: 'tag2',
+            runId: 'run1',
           },
           {
             cardId: 'card3',
@@ -1090,6 +1026,10 @@ describe('metrics effects', () => {
             tag: 'tag3',
           },
         ]);
+        store.overrideSelector(
+          selectors.getUnresolvedImportedPinnedCards,
+          []
+        );
         store.overrideSelector(selectors.getEnableGlobalPins, true);
         store.overrideSelector(selectors.getMetricsSavingPinsEnabled, false);
         store.refreshState();
@@ -1098,8 +1038,8 @@ describe('metrics effects', () => {
       it('removes all pins if getMetricsSavingPinsEnabled is false', () => {
         actions$.next(actions.metricsEnableSavingPinsToggled());
 
-        expect(removeAllScalarPinsSpy).toHaveBeenCalled();
-        expect(saveScalarPinsSpy).not.toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
 
       it('add existing pins if getMetricsSavingPinsEnabled is true', () => {
@@ -1108,8 +1048,12 @@ describe('metrics effects', () => {
 
         actions$.next(actions.metricsEnableSavingPinsToggled());
 
-        expect(saveScalarPinsSpy).toHaveBeenCalledWith(['tag1', 'tag3']);
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).toHaveBeenCalledWith([
+          {plugin: PluginType.SCALARS, tag: 'tag1'},
+          {plugin: PluginType.IMAGES, tag: 'tag2', runId: 'run1', sample: 999},
+          {plugin: PluginType.SCALARS, tag: 'tag3'},
+        ]);
+        expect(clearSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
 
       it('does not add or remove pins if getEnableGlobalPins is false', () => {
@@ -1118,8 +1062,8 @@ describe('metrics effects', () => {
 
         actions$.next(actions.metricsEnableSavingPinsToggled());
 
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
-        expect(saveScalarPinsSpy).not.toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
 
       it('does not add or remove pins if getShouldPersistSettings is false', () => {
@@ -1128,8 +1072,8 @@ describe('metrics effects', () => {
 
         actions$.next(actions.metricsEnableSavingPinsToggled());
 
-        expect(removeAllScalarPinsSpy).not.toHaveBeenCalled();
-        expect(saveScalarPinsSpy).not.toHaveBeenCalled();
+        expect(clearSavedPinnedCardsSpy).not.toHaveBeenCalled();
+        expect(setSavedPinnedCardsSpy).not.toHaveBeenCalled();
       });
     });
   });

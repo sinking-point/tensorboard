@@ -15,12 +15,11 @@ limitations under the License.
 import {CommonModule} from '@angular/common';
 import {NgModule} from '@angular/core';
 import {EffectsModule} from '@ngrx/effects';
-import {Action, createSelector, StoreModule} from '@ngrx/store';
+import {createSelector, StoreModule} from '@ngrx/store';
 import {AlertActionModule} from '../alert/alert_action_module';
 import {AppRoutingModule} from '../app_routing/app_routing_module';
 import {CoreModule} from '../core/core_module';
 import {PluginRegistryModule} from '../plugins/plugin_registry_module';
-import * as actions from './actions';
 import {
   MetricsDataSourceModule,
   METRICS_PLUGIN_ID,
@@ -56,28 +55,10 @@ import {
   PersistentSettingsModule,
 } from '../persistent_settings';
 
-const CREATE_PIN_MAX_EXCEEDED_TEXT =
-  `Max pin limit exceeded. Remove existing` +
-  ` pins before adding more. See ` +
-  `https://github.com/tensorflow/tensorboard/issues/4242`;
-
 // Note: Angular can only reference symbols from the @NgModule if they are
 // exported.
 export function alertActionProvider() {
-  return [
-    {
-      actionCreator: actions.cardPinStateToggled,
-      alertFromAction: (action: Action) => {
-        const {wasPinned, canCreateNewPins} = action as ReturnType<
-          typeof actions.cardPinStateToggled
-        >;
-        if (!wasPinned && !canCreateNewPins) {
-          return {localizedMessage: CREATE_PIN_MAX_EXCEEDED_TEXT};
-        }
-        return null;
-      },
-    },
-  ];
+  return [];
 }
 
 export function getSmoothingSettingFactory() {

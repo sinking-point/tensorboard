@@ -196,7 +196,7 @@ export const metricsTagGroupExpansionChanged = createAction(
 
 export const cardPinStateToggled = createAction(
   '[Metrics] Card Pin State Toggled',
-  props<{cardId: CardId; canCreateNewPins: boolean; wasPinned: boolean}>()
+  props<{cardId: CardId; wasPinned: boolean}>()
 );
 
 export const metricsToggleVisiblePlugin = createAction(
